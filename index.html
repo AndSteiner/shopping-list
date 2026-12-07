@@ -1,0 +1,92 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#1f7a5a">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="default">
+  <meta name="apple-mobile-web-app-title" content="Shopping">
+  <title>Shopping list</title>
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" href="icon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="icon-192.png">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <!-- Setup screen: shown until we have a working connection -->
+  <section id="setup" class="screen" hidden>
+    <div class="card">
+      <h1>🛒 Shopping list</h1>
+      <p class="muted">Connects to your Home Assistant shopping list, so everyone in the house sees the same list in real time.</p>
+      <form id="setup-form">
+        <label for="hass-url">Home Assistant URL</label>
+        <input id="hass-url" type="url" placeholder="https://xxxxxxxx.ui.nabu.casa" required autocomplete="url">
+        <button type="submit" class="primary">Log in with Home Assistant</button>
+        <details>
+          <summary>Use a long-lived access token instead</summary>
+          <p class="muted small">In Home Assistant: your profile → Security → Long-lived access tokens → Create token.</p>
+          <input id="hass-token" type="password" placeholder="Paste token" autocomplete="off">
+          <button type="button" id="token-login">Connect with token</button>
+        </details>
+      </form>
+      <p id="setup-error" class="error" hidden></p>
+    </div>
+  </section>
+
+  <!-- Main list screen -->
+  <section id="main" class="screen" hidden>
+    <header class="topbar">
+      <h1 id="list-title">Shopping list</h1>
+      <span id="status" class="status" title="Connection status"></span>
+      <button id="menu-btn" class="icon-btn" aria-label="Menu">⋯</button>
+    </header>
+
+    <form id="add-form" class="add-form" autocomplete="off">
+      <input id="add-input" type="text" placeholder="Add an item…" enterkeyhint="done" list="suggestions" aria-label="New item">
+      <datalist id="suggestions"></datalist>
+      <button type="submit" class="primary" aria-label="Add">＋</button>
+    </form>
+
+    <ul id="open-items" class="items"></ul>
+    <p id="empty" class="empty" hidden>Nothing on the list 🎉</p>
+
+    <div id="done-section" hidden>
+      <div class="section-head">
+        <h2>In the basket <span id="done-count"></span></h2>
+        <button id="clear-done" class="link-btn">Clear</button>
+      </div>
+      <ul id="done-items" class="items done"></ul>
+    </div>
+  </section>
+
+  <!-- Menu -->
+  <dialog id="menu">
+    <h2>Settings</h2>
+    <label for="list-select">List</label>
+    <select id="list-select"></select>
+    <p class="muted small" id="connected-to"></p>
+    <div class="row">
+      <button id="logout" class="danger">Log out</button>
+      <button id="menu-close" class="primary">Done</button>
+    </div>
+  </dialog>
+
+  <!-- Edit item -->
+  <dialog id="edit">
+    <form id="edit-form" method="dialog">
+      <h2>Edit item</h2>
+      <input id="edit-name" type="text" required>
+      <div class="row">
+        <button type="button" id="edit-delete" class="danger">Delete</button>
+        <button type="button" id="edit-cancel">Cancel</button>
+        <button type="submit" class="primary">Save</button>
+      </div>
+    </form>
+  </dialog>
+
+  <div id="toast" class="toast" hidden></div>
+
+  <script type="module" src="app.js"></script>
+</body>
+</html>
