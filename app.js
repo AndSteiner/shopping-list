@@ -9,6 +9,7 @@ import {
   ERR_HASS_HOST_REQUIRED,
   ERR_INVALID_AUTH,
   ERR_CANNOT_CONNECT,
+  ERR_CONNECTION_LOST,
 } from "https://cdn.jsdelivr.net/npm/home-assistant-js-websocket@9/+esm";
 
 // ---------- local settings (per device) ----------
@@ -87,13 +88,27 @@ async function start() {
     store.set(LS.hassUrl, auth.data.hassUrl);
     await connect();
   } catch (err) {
+    // Logged in before, but the network isn't there right now (phone just woke up,
+    // switching between Wi-Fi and mobile data …): show the list screen and keep trying.
+    const loggedIn = store.get(LS.llt) || store.get(LS.tokens);
+    if (loggedIn && (err === ERR_CANNOT_CONNECT || err === ERR_CONNECTION_LOST || err instanceof TypeError)) {
+      showMain();
+      setStatus("offline");
+      startRetry = Math.min((startRetry || 1000) * 2, 30000);
+      setTimeout(start, startRetry);
+      return;
+    }
     handleAuthError(err);
   }
 }
+let startRetry = 0;
 
 async function connect() {
   conn = await createConnection({ auth });
-  conn.addEventListener("ready", () => { setStatus("online"); subscribe(); });
+  startRetry = 0;
+  // After a reconnect the library renews the subscription by itself, and its first
+  // message fetches the list again, so "ready" only needs to update the dot.
+  conn.addEventListener("ready", () => setStatus("online"));
   conn.addEventListener("disconnected", () => setStatus("offline"));
   conn.addEventListener("reconnect-error", (_c, err) => {
     if (err === ERR_INVALID_AUTH) handleAuthError(err);
@@ -172,9 +187,55 @@ const fromRecord = (r) => ({
   list: r.list || "",
 });
 
+const sleep = (ms) => new Promise((res) => setTimeout(res, ms));
+const withTimeout = (p, ms) => Promise.race([
+  p, new Promise((_, rej) => setTimeout(() => rej(new Error("timeout")), ms)),
+]);
+
+// Resolves once the connection is up (at once if it already is).
+function whenConnected(ms = 15000) {
+  if (conn?.connected) return Promise.resolve();
+  return new Promise((res, rej) => {
+    const done = () => { clearTimeout(t); conn.removeEventListener("ready", done); res(); };
+    const t = setTimeout(() => { conn.removeEventListener("ready", done); rej(new Error("offline")); }, ms);
+    conn.addEventListener("ready", done);
+  });
+}
+
+// Send a message to Home Assistant. A connection that went stale while the phone
+// slept answers nothing, so give up after a few seconds, reconnect and try again.
+async function call(msg, attempts = 3) {
+  for (let i = 1; ; i++) {
+    try {
+      await whenConnected();
+      return await withTimeout(conn.sendMessagePromise(msg), 8000);
+    } catch (err) {
+      if (err === ERR_INVALID_AUTH || i >= attempts) throw err;
+      if (err?.message === "timeout" || err === ERR_CONNECTION_LOST) {
+        setStatus("offline");
+        try { conn.reconnect(true); } catch {}
+      }
+      await sleep(800 * i);
+    }
+  }
+}
+
+// Check that a connection that looks alive really is (after sleep, network change).
+async function checkConnection() {
+  if (!conn) return;
+  try {
+    await withTimeout(conn.ping(), 4000);
+    setStatus("online");
+    fetchItems().catch(() => {});
+  } catch {
+    setStatus("offline");
+    try { conn.reconnect(true); } catch {}   // "ready" + the renewed subscription refetch
+  }
+}
+
 async function fetchItems() {
   if (pending) { refetchWanted = true; return; }
-  const res = await conn.sendMessagePromise({
+  const res = await call({
     type: "call_service", domain: "script", service: "indkob_hent",
     service_data: {}, return_response: true,
   });
@@ -190,7 +251,7 @@ async function subscribe() {
   if (unsubscribe) { try { await unsubscribe(); } catch {} unsubscribe = null; }
   // Every change of the counter (and the first message) means: fetch again.
   unsubscribe = await conn.subscribeMessage(
-    () => fetchItems().catch(fail),
+    () => fetchItems().catch(() => setStatus("offline")),
     { type: "subscribe_entities", entity_ids: [VERSION_ENTITY] },
   );
 }
@@ -199,7 +260,7 @@ async function save(ops) {
   if (!ops.length) return;
   pending++;
   try {
-    await conn.sendMessagePromise({
+    await call({
       type: "call_service", domain: "script", service: "indkob_gem",
       service_data: { ops },
     });
@@ -230,9 +291,10 @@ async function addItem(name) {
       await save([{ op: "update", id: old.uid, data: { done: false, sort } }]);
     } else {
       const list = currentList;
-      items = [...items, { uid: `tmp-${Date.now()}`, summary: name, status: "needs_action", sort, list }];
+      const id = newId();   // made here, so a retried save can't add it twice
+      items = [...items, { uid: id, summary: name, status: "needs_action", sort, list }];
       render();
-      await save([{ op: "add", data: { summary: name, done: false, sort, ...(list ? { list } : {}) } }]);
+      await save([{ op: "add", data: { id, summary: name, done: false, sort, ...(list ? { list } : {}) } }]);
     }
   } catch (err) { fail(err); }
 }
@@ -290,7 +352,8 @@ function setLocal(uid, patch) {
 
 function fail(err) {
   console.error(err);
-  toast(err?.message || "Couldn't save that — check the connection");
+  toast(typeof err?.message === "string" && err.message !== "timeout" && err.message !== "offline"
+    ? err.message : "Couldn't save that — no connection to Home Assistant");
   refetchWanted = false;
   if (!pending) fetchItems().catch(() => {});
 }
@@ -616,8 +679,9 @@ function toast(msg) {
 
 // Resubscribe when the phone wakes the app back up.
 document.addEventListener("visibilitychange", () => {
-  if (document.visibilityState === "visible" && conn?.connected) fetchItems().catch(() => {});
+  if (document.visibilityState === "visible") checkConnection();
 });
+window.addEventListener("online", checkConnection);
 
 if ("serviceWorker" in navigator) {
   navigator.serviceWorker.register("sw.js").catch(() => {});

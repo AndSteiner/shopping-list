@@ -13,7 +13,7 @@ needs a PocketBase login, and changes appear live on every phone.
 - Re-adding something already in the basket moves it back instead of duplicating it
 - Drag ⋮⋮ to reorder, ✎ to rename or delete
 - "Clear" empties the basket
-- Live sync over Home Assistant's WebSocket API, with auto-reconnect
+- Live sync over Home Assistant's WebSocket API, with auto-reconnect: a stale connection (after the phone slept) is detected and renewed, and saves are retried
 - Installs to the home screen and follows light/dark mode
 
 ## Setup
