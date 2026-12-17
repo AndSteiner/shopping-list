@@ -38,6 +38,7 @@ const el = {
   edit: $("edit"), editForm: $("edit-form"), editName: $("edit-name"),
   editDelete: $("edit-delete"), editCancel: $("edit-cancel"),
   toast: $("toast"),
+  version: $("app-version"),
 };
 
 // ---------- state ----------
@@ -335,6 +336,9 @@ function itemRow(item) {
 }
 
 function render() {
+  // Don't rebuild the list under a finger that is dragging; catch up afterwards.
+  if (dragActive) { renderWanted = true; return; }
+  renderWanted = false;
   const open = items.filter((i) => i.status === "needs_action").sort(bySort);
   const done = items.filter((i) => i.status === "completed");
   el.open.replaceChildren(...open.map(itemRow));
@@ -346,30 +350,93 @@ function render() {
 }
 
 // Drag to reorder (pointer events: works with touch and mouse).
+// The row lifts and follows the finger; the other rows glide aside to make room.
+let dragActive = false;
+let renderWanted = false;
+
 function enableDrag(li, handle) {
   handle.addEventListener("pointerdown", (e) => {
+    if (dragActive || (e.pointerType === "mouse" && e.button !== 0)) return;
     e.preventDefault();
+    try { handle.setPointerCapture(e.pointerId); } catch {}
+
+    const list = li.parentNode;
+    const rows = [...list.children];
+    const from = rows.indexOf(li);
+    const sy0 = window.scrollY;
+    // Positions in page coordinates, measured once before anything moves.
+    const boxes = rows.map((r) => { const b = r.getBoundingClientRect(); return { top: b.top + sy0, h: b.height }; });
+    const h = boxes[from].h;
+    const startY = e.clientY + sy0;
+    let pointerY = e.clientY;
+    let to = from;
+    let raf = 0;
+
+    dragActive = true;
+    list.classList.add("drag-active");
     li.classList.add("dragging");
-    const onMove = (ev) => {
-      const over = document.elementFromPoint(ev.clientX, ev.clientY)?.closest("#open-items .item");
-      if (!over || over === li) return;
-      const r = over.getBoundingClientRect();
-      over.parentNode.insertBefore(li, ev.clientY < r.top + r.height / 2 ? over : over.nextSibling);
+    navigator.vibrate?.(8);
+
+    const update = () => {
+      const dy = pointerY + window.scrollY - startY;
+      li.style.transform = `translateY(${dy}px) scale(1.02)`;
+      const center = boxes[from].top + h / 2 + dy;
+      let t = from;
+      while (t < rows.length - 1 && center > boxes[t + 1].top + boxes[t + 1].h / 2) t++;
+      while (t > 0 && center < boxes[t - 1].top + boxes[t - 1].h / 2) t--;
+      if (t !== to) { to = t; navigator.vibrate?.(4); }
+      rows.forEach((r, i) => {
+        if (r === li) return;
+        const shift = i > from && i <= to ? -h : i < from && i >= to ? h : 0;
+        r.style.transform = shift ? `translateY(${shift}px)` : "";
+      });
     };
+
+    // Scroll the page when the finger nears the top or bottom edge.
+    const tick = () => {
+      const edge = 90;
+      const vh = window.innerHeight;
+      const speed = pointerY < edge ? -Math.ceil((edge - pointerY) / 6)
+        : pointerY > vh - edge ? Math.ceil((pointerY - (vh - edge)) / 6) : 0;
+      if (speed) { window.scrollBy(0, speed); update(); }
+      raf = requestAnimationFrame(tick);
+    };
+    raf = requestAnimationFrame(tick);
+
+    const onMove = (ev) => { pointerY = ev.clientY; update(); };
+
     const onUp = () => {
-      window.removeEventListener("pointermove", onMove);
-      window.removeEventListener("pointerup", onUp);
-      window.removeEventListener("pointercancel", onUp);
-      li.classList.remove("dragging");
-      const prev = li.previousElementSibling?.dataset.uid ?? null;
-      const before = items.filter((i) => i.status === "needs_action").sort(bySort);
-      const idx = before.findIndex((i) => i.uid === li.dataset.uid);
-      const oldPrev = idx > 0 ? before[idx - 1].uid : null;
-      if (prev !== oldPrev) move(li.dataset.uid, prev);
+      handle.removeEventListener("pointermove", onMove);
+      handle.removeEventListener("pointerup", onUp);
+      handle.removeEventListener("pointercancel", onUp);
+      cancelAnimationFrame(raf);
+
+      // Glide the row into its new slot, then commit the order.
+      let land = 0;
+      if (to > from) for (let i = from + 1; i <= to; i++) land += boxes[i].h;
+      else for (let i = to; i < from; i++) land -= boxes[i].h;
+      li.classList.add("landing");
+      li.style.transform = `translateY(${land}px)`;
+
+      setTimeout(() => {
+        list.classList.add("settling");
+        rows.forEach((r) => (r.style.transform = ""));
+        li.classList.remove("dragging", "landing");
+        if (to !== from) list.insertBefore(li, to > from ? rows[to].nextSibling : rows[to]);
+        list.getBoundingClientRect(); // apply without animating
+        list.classList.remove("settling", "drag-active");
+        dragActive = false;
+
+        if (to !== from) {
+          const prev = li.previousElementSibling?.dataset.uid ?? null;
+          move(li.dataset.uid, prev);
+        } else if (renderWanted) { renderWanted = false; render(); }
+      }, 160);
     };
-    window.addEventListener("pointermove", onMove);
-    window.addEventListener("pointerup", onUp);
-    window.addEventListener("pointercancel", onUp);
+
+    handle.addEventListener("pointermove", onMove);
+    handle.addEventListener("pointerup", onUp);
+    handle.addEventListener("pointercancel", onUp);
   });
 }
 
@@ -385,6 +452,7 @@ el.clearDone.addEventListener("click", clearDone);
 
 el.menuBtn.addEventListener("click", () => {
   el.connectedTo.textContent = `Connected to ${auth?.data.hassUrl || ""}`;
+  el.version.textContent = `Version ${globalThis.APP_VERSION || "?"}`;
   el.menu.showModal();
 });
 el.menuClose.addEventListener("click", () => el.menu.close());

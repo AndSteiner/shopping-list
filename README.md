@@ -44,3 +44,7 @@ PocketBase collection `shopping_items`: `summary` (text), `done` (bool), `sort` 
 The schema is in `pocketbase/collections.json`.
 
 Login tokens are stored only in the browser on each device.
+
+## Version
+
+The version number is in `version.js` and shows in the app's menu (⋯). Bump it with every change — it also renames the offline cache, so phones pick up the new files.
