@@ -1,9 +1,9 @@
 # 🛒 Shopping list
 
-A small, installable web app for our shared shopping list. There's no separate
-backend: the list lives in **Home Assistant** (`todo.shopping_list`), so
-everyone who logs in sees the same list and changes appear live on every phone.
-Items added by voice or from the HA app show up here too.
+A small, installable web app for our shared shopping list. You log in with your
+normal **Home Assistant** user; the list itself lives in **PocketBase** on the home
+server (collection `shopping_items`). Home Assistant sits in between, so nobody
+needs a PocketBase login, and changes appear live on every phone.
 
 ## Features
 
@@ -13,7 +13,6 @@ Items added by voice or from the HA app show up here too.
 - Drag ⋮⋮ to reorder, ✎ to rename or delete
 - "Clear" empties the basket
 - Live sync over Home Assistant's WebSocket API, with auto-reconnect
-- Works with any HA to-do list (pick it under ⋯)
 - Installs to the home screen and follows light/dark mode
 
 ## Setup
@@ -35,8 +34,13 @@ Plain HTML/CSS/JS with no build step. It uses
 [home-assistant-js-websocket](https://github.com/home-assistant/home-assistant-js-websocket)
 for login (HA's standard OAuth flow) and the connection, then:
 
-- `todo/item/subscribe` gets the list and pushes live updates
-- `todo.add_item`, `todo.update_item`, `todo.remove_item` and `todo.remove_completed_items` handle changes
-- `todo/item/move` saves the new order
+- `script.indkob_hent` returns the items from PocketBase (via `rest_command.maddagbog_get`)
+- `script.indkob_gem` takes a list of changes (`add` / `update` / `delete`) and writes them to PocketBase
+- after every change the script bumps `counter.indkobsliste_version`; each open app
+  watches that counter (`subscribe_entities`) and fetches the list again
+- `script.laes_indkobsliste` reads the open items aloud on the kitchen speaker
+
+PocketBase collection `shopping_items`: `summary` (text), `done` (bool), `sort` (number).
+The schema is in `pocketbase/collections.json`.
 
 Login tokens are stored only in the browser on each device.

@@ -1,0 +1,73 @@
+[
+  {
+    "id": "pbc_shopping_items",
+    "name": "shopping_items",
+    "type": "base",
+    "listRule": "@request.auth.id != \"\"",
+    "viewRule": "@request.auth.id != \"\"",
+    "createRule": "@request.auth.id != \"\"",
+    "updateRule": "@request.auth.id != \"\"",
+    "deleteRule": "@request.auth.id != \"\"",
+    "fields": [
+      {
+        "id": "text_shop_summary",
+        "name": "summary",
+        "type": "text",
+        "required": true,
+        "max": 500,
+        "hidden": false,
+        "presentable": true,
+        "system": false
+      },
+      {
+        "id": "bool_shop_done",
+        "name": "done",
+        "type": "bool",
+        "required": false,
+        "hidden": false,
+        "presentable": false,
+        "system": false
+      },
+      {
+        "id": "number_shop_sort",
+        "name": "sort",
+        "type": "number",
+        "required": false,
+        "hidden": false,
+        "presentable": false,
+        "system": false
+      },
+      {
+        "id": "text_shop_legacy_uid",
+        "name": "legacy_uid",
+        "type": "text",
+        "required": false,
+        "hidden": false,
+        "presentable": false,
+        "system": false
+      },
+      {
+        "id": "autodate_shop_created",
+        "name": "created",
+        "type": "autodate",
+        "onCreate": true,
+        "onUpdate": false,
+        "hidden": false,
+        "presentable": false,
+        "system": false
+      },
+      {
+        "id": "autodate_shop_updated",
+        "name": "updated",
+        "type": "autodate",
+        "onCreate": true,
+        "onUpdate": true,
+        "hidden": false,
+        "presentable": false,
+        "system": false
+      }
+    ],
+    "indexes": [],
+    "system": false
+  }
+]

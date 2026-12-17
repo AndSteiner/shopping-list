@@ -1,6 +1,6 @@
-// Shopping list — a tiny web app backed by a Home Assistant to-do list.
-// Storage and sync are handled entirely by Home Assistant: every device that
-// logs in to the same HA sees the same list, live, over the WebSocket API.
+// Shopping list — a tiny web app. You log in with Home Assistant; the list itself
+// lives in PocketBase on the home server, reached through two HA scripts
+// (see "list data" below). Every device sees the same list, live.
 
 import {
   getAuth,
@@ -16,7 +16,6 @@ const LS = {
   tokens: "sl.tokens",       // OAuth tokens from HA login
   llt: "sl.llt",             // { hassUrl, token } when using a long-lived token
   hassUrl: "sl.hassUrl",
-  entity: "sl.entity",
   history: "sl.history",     // previously added item names, for suggestions
 };
 const store = {
@@ -34,7 +33,7 @@ const el = {
   addForm: $("add-form"), addInput: $("add-input"), suggestions: $("suggestions"),
   open: $("open-items"), done: $("done-items"), empty: $("empty"),
   doneSection: $("done-section"), doneCount: $("done-count"), clearDone: $("clear-done"),
-  menuBtn: $("menu-btn"), menu: $("menu"), listSelect: $("list-select"),
+  menuBtn: $("menu-btn"), menu: $("menu"),
   connectedTo: $("connected-to"), logout: $("logout"), menuClose: $("menu-close"),
   edit: $("edit"), editForm: $("edit-form"), editName: $("edit-name"),
   editDelete: $("edit-delete"), editCancel: $("edit-cancel"),
@@ -44,7 +43,6 @@ const el = {
 // ---------- state ----------
 let conn = null;
 let auth = null;
-let entityId = store.get(LS.entity) || "todo.shopping_list";
 let items = [];          // [{ uid, summary, status }]
 let unsubscribe = null;
 let editingUid = null;
@@ -91,7 +89,6 @@ async function connect() {
   });
   setStatus("online");
   showMain();
-  await loadLists();
   await subscribe();
 }
 
@@ -140,42 +137,62 @@ el.tokenLogin.addEventListener("click", async () => {
   try { await connect(); } catch (err) { handleAuthError(err); }
 });
 
-// ---------- lists ----------
-async function loadLists() {
-  const states = await conn.sendMessagePromise({ type: "get_states" });
-  const lists = states.filter((s) => s.entity_id.startsWith("todo."));
-  if (!lists.some((s) => s.entity_id === entityId) && lists.length) {
-    entityId = lists[0].entity_id;
-  }
-  el.listSelect.innerHTML = "";
-  for (const s of lists) {
-    const opt = document.createElement("option");
-    opt.value = s.entity_id;
-    opt.textContent = s.attributes.friendly_name || s.entity_id;
-    opt.selected = s.entity_id === entityId;
-    el.listSelect.append(opt);
-  }
-  const current = lists.find((s) => s.entity_id === entityId);
-  el.title.textContent = current?.attributes.friendly_name || "Shopping list";
-  document.title = el.title.textContent;
+// ---------- list data (PocketBase, via Home Assistant) ----------
+// The items live in PocketBase on the home server (collection shopping_items).
+// The app never talks to PocketBase itself: it calls two Home Assistant scripts,
+// so everyone keeps their normal Home Assistant login.
+//   script.indkob_hent  -> returns { items: [{ id, summary, done, sort }] }
+//   script.indkob_gem   -> ops: [{ op: "add"|"update"|"delete", id, data }]
+// After every change the script bumps counter.indkobsliste_version; every open
+// app watches that counter and fetches the list again, so changes show up live.
+const VERSION_ENTITY = "counter.indkobsliste_version";
+let pending = 0;          // writes in flight; a fetch that lands meanwhile is ignored
+let refetchWanted = false;
+
+const fromRecord = (r) => ({
+  uid: r.id,
+  summary: r.summary,
+  status: r.done ? "completed" : "needs_action",
+  sort: r.sort ?? 0,
+});
+
+async function fetchItems() {
+  if (pending) { refetchWanted = true; return; }
+  const res = await conn.sendMessagePromise({
+    type: "call_service", domain: "script", service: "indkob_hent",
+    service_data: {}, return_response: true,
+  });
+  if (pending) { refetchWanted = true; return; }
+  items = (res?.response?.items || []).map(fromRecord);
+  render();
 }
 
 async function subscribe() {
   if (unsubscribe) { try { await unsubscribe(); } catch {} unsubscribe = null; }
+  // Every change of the counter (and the first message) means: fetch again.
   unsubscribe = await conn.subscribeMessage(
-    (event) => { items = event.items || []; render(); },
-    { type: "todo/item/subscribe", entity_id: entityId },
+    () => fetchItems().catch(fail),
+    { type: "subscribe_entities", entity_ids: [VERSION_ENTITY] },
   );
 }
 
-// ---------- actions ----------
-const callTodo = (service, data) =>
-  conn.sendMessagePromise({
-    type: "call_service", domain: "todo", service,
-    service_data: data, target: { entity_id: entityId },
-  });
+async function save(ops) {
+  if (!ops.length) return;
+  pending++;
+  try {
+    await conn.sendMessagePromise({
+      type: "call_service", domain: "script", service: "indkob_gem",
+      service_data: { ops },
+    });
+  } finally {
+    pending--;
+    if (!pending && refetchWanted) { refetchWanted = false; fetchItems().catch(() => {}); }
+  }
+}
 
+// ---------- actions ----------
 const same = (a, b) => a.trim().toLowerCase() === b.trim().toLowerCase();
+const maxSort = () => items.reduce((m, i) => Math.max(m, i.sort || 0), 0);
 
 async function addItem(name) {
   name = name.trim();
@@ -189,47 +206,61 @@ async function addItem(name) {
   try {
     if (old) {
       setLocal(old.uid, { status: "needs_action" });
-      await callTodo("update_item", { item: old.uid, status: "needs_action" });
+      await save([{ op: "update", id: old.uid, data: { done: false } }]);
     } else {
-      await callTodo("add_item", { item: name });
+      const sort = maxSort() + 10;
+      items = [...items, { uid: `tmp-${Date.now()}`, summary: name, status: "needs_action", sort }];
+      render();
+      await save([{ op: "add", data: { summary: name, done: false, sort } }]);
     }
   } catch (err) { fail(err); }
 }
 
 async function toggle(uid) {
   const item = items.find((i) => i.uid === uid);
-  if (!item) return;
+  if (!item || uid.startsWith("tmp-")) return;
   const status = item.status === "completed" ? "needs_action" : "completed";
   setLocal(uid, { status });
-  try { await callTodo("update_item", { item: uid, status }); } catch (err) { fail(err); }
+  try { await save([{ op: "update", id: uid, data: { done: status === "completed" } }]); } catch (err) { fail(err); }
 }
 
 async function rename(uid, name) {
   setLocal(uid, { summary: name });
-  try { await callTodo("update_item", { item: uid, rename: name }); } catch (err) { fail(err); }
+  try { await save([{ op: "update", id: uid, data: { summary: name } }]); } catch (err) { fail(err); }
 }
 
 async function remove(uid) {
   items = items.filter((i) => i.uid !== uid); render();
-  try { await callTodo("remove_item", { item: uid }); } catch (err) { fail(err); }
+  try { await save([{ op: "delete", id: uid }]); } catch (err) { fail(err); }
 }
 
 async function clearDone() {
-  const n = items.filter((i) => i.status === "completed").length;
+  const done = items.filter((i) => i.status === "completed");
+  const n = done.length;
   if (!n || !confirm(`Remove ${n} item${n > 1 ? "s" : ""} from the basket?`)) return;
   items = items.filter((i) => i.status !== "completed"); render();
-  try { await callTodo("remove_completed_items", {}); } catch (err) { fail(err); }
+  try { await save(done.map((i) => ({ op: "delete", id: i.uid }))); } catch (err) { fail(err); }
 }
 
+// Put uid right after previousUid (null = first) and renumber the open items.
 async function move(uid, previousUid) {
-  try {
-    await conn.sendMessagePromise({
-      type: "todo/item/move", entity_id: entityId, uid, previous_uid: previousUid ?? null,
-    });
-  } catch (err) { fail(err); }
+  const open = items.filter((i) => i.status === "needs_action" && i.uid !== uid);
+  const moved = items.find((i) => i.uid === uid);
+  if (!moved) return;
+  const at = previousUid ? open.findIndex((i) => i.uid === previousUid) + 1 : 0;
+  open.splice(at, 0, moved);
+  const ops = [];
+  open.forEach((i, idx) => {
+    const sort = (idx + 1) * 10;
+    if (i.sort !== sort && !i.uid.startsWith("tmp-")) ops.push({ op: "update", id: i.uid, data: { sort } });
+    i.sort = sort;
+  });
+  items = [...open, ...items.filter((i) => i.status === "completed")];
+  render();
+  try { await save(ops); } catch (err) { fail(err); }
 }
 
-// Optimistic local update so taps feel instant; HA's push corrects it if needed.
+// Optimistic local update so taps feel instant; the next fetch corrects it if needed.
 function setLocal(uid, patch) {
   items = items.map((i) => (i.uid === uid ? { ...i, ...patch } : i));
   render();
@@ -238,7 +269,8 @@ function setLocal(uid, patch) {
 function fail(err) {
   console.error(err);
   toast(err?.message || "Couldn't save that — check the connection");
-  subscribe().catch(() => {});
+  refetchWanted = false;
+  if (!pending) fetchItems().catch(() => {});
 }
 
 // ---------- suggestions ----------
@@ -298,7 +330,8 @@ function itemRow(item) {
 }
 
 function render() {
-  const open = items.filter((i) => i.status === "needs_action");
+  const bySort = (a, b) => (a.sort || 0) - (b.sort || 0);
+  const open = items.filter((i) => i.status === "needs_action").sort(bySort);
   const done = items.filter((i) => i.status === "completed");
   el.open.replaceChildren(...open.map(itemRow));
   el.done.replaceChildren(...done.map(itemRow));
@@ -325,7 +358,7 @@ function enableDrag(li, handle) {
       window.removeEventListener("pointercancel", onUp);
       li.classList.remove("dragging");
       const prev = li.previousElementSibling?.dataset.uid ?? null;
-      const before = items.filter((i) => i.status === "needs_action");
+      const before = items.filter((i) => i.status === "needs_action").sort((a, b) => (a.sort || 0) - (b.sort || 0));
       const idx = before.findIndex((i) => i.uid === li.dataset.uid);
       const oldPrev = idx > 0 ? before[idx - 1].uid : null;
       if (prev !== oldPrev) move(li.dataset.uid, prev);
@@ -351,13 +384,6 @@ el.menuBtn.addEventListener("click", () => {
   el.menu.showModal();
 });
 el.menuClose.addEventListener("click", () => el.menu.close());
-el.listSelect.addEventListener("change", async () => {
-  entityId = el.listSelect.value;
-  store.set(LS.entity, entityId);
-  el.title.textContent = el.listSelect.selectedOptions[0].textContent;
-  document.title = el.title.textContent;
-  await subscribe();
-});
 el.logout.addEventListener("click", async () => {
   if (!confirm("Log out on this device?")) return;
   try { if (!store.get(LS.llt)) await auth?.revoke(); } catch {}
@@ -396,7 +422,7 @@ function toast(msg) {
 
 // Resubscribe when the phone wakes the app back up.
 document.addEventListener("visibilitychange", () => {
-  if (document.visibilityState === "visible" && conn?.connected) subscribe().catch(() => {});
+  if (document.visibilityState === "visible" && conn?.connected) fetchItems().catch(() => {});
 });
 
 if ("serviceWorker" in navigator) {
