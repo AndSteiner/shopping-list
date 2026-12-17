@@ -204,11 +204,12 @@ async function addItem(name) {
   // Re-use a ticked-off item with the same name instead of adding a duplicate.
   const old = items.find((i) => i.status === "completed" && same(i.summary, name));
   try {
+    // Newest on top: the open list is shown by sort, highest first.
+    const sort = maxSort() + 10;
     if (old) {
-      setLocal(old.uid, { status: "needs_action" });
-      await save([{ op: "update", id: old.uid, data: { done: false } }]);
+      setLocal(old.uid, { status: "needs_action", sort });
+      await save([{ op: "update", id: old.uid, data: { done: false, sort } }]);
     } else {
-      const sort = maxSort() + 10;
       items = [...items, { uid: `tmp-${Date.now()}`, summary: name, status: "needs_action", sort }];
       render();
       await save([{ op: "add", data: { summary: name, done: false, sort } }]);
@@ -242,16 +243,17 @@ async function clearDone() {
   try { await save(done.map((i) => ({ op: "delete", id: i.uid }))); } catch (err) { fail(err); }
 }
 
-// Put uid right after previousUid (null = first) and renumber the open items.
+// Put uid right after previousUid (null = first) and renumber the open items
+// (top of the list gets the highest sort, as new items do).
 async function move(uid, previousUid) {
-  const open = items.filter((i) => i.status === "needs_action" && i.uid !== uid);
+  const open = items.filter((i) => i.status === "needs_action" && i.uid !== uid).sort(bySort);
   const moved = items.find((i) => i.uid === uid);
   if (!moved) return;
   const at = previousUid ? open.findIndex((i) => i.uid === previousUid) + 1 : 0;
   open.splice(at, 0, moved);
   const ops = [];
   open.forEach((i, idx) => {
-    const sort = (idx + 1) * 10;
+    const sort = (open.length - idx) * 10;
     if (i.sort !== sort && !i.uid.startsWith("tmp-")) ops.push({ op: "update", id: i.uid, data: { sort } });
     i.sort = sort;
   });
@@ -295,6 +297,9 @@ function renderSuggestions() {
 }
 
 // ---------- rendering ----------
+// Open items: highest sort first, so the most recently added is at the top.
+const bySort = (a, b) => (b.sort || 0) - (a.sort || 0);
+
 function itemRow(item) {
   const li = document.createElement("li");
   li.className = "item";
@@ -330,7 +335,6 @@ function itemRow(item) {
 }
 
 function render() {
-  const bySort = (a, b) => (a.sort || 0) - (b.sort || 0);
   const open = items.filter((i) => i.status === "needs_action").sort(bySort);
   const done = items.filter((i) => i.status === "completed");
   el.open.replaceChildren(...open.map(itemRow));
@@ -358,7 +362,7 @@ function enableDrag(li, handle) {
       window.removeEventListener("pointercancel", onUp);
       li.classList.remove("dragging");
       const prev = li.previousElementSibling?.dataset.uid ?? null;
-      const before = items.filter((i) => i.status === "needs_action").sort((a, b) => (a.sort || 0) - (b.sort || 0));
+      const before = items.filter((i) => i.status === "needs_action").sort(bySort);
       const idx = before.findIndex((i) => i.uid === li.dataset.uid);
       const oldPrev = idx > 0 ? before[idx - 1].uid : null;
       if (prev !== oldPrev) move(li.dataset.uid, prev);
