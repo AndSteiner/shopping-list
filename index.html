@@ -37,7 +37,9 @@
   <!-- Main list screen -->
   <section id="main" class="screen" hidden>
     <header class="topbar">
-      <h1 id="list-title">Shopping list</h1>
+      <button id="list-switch" class="list-switch" aria-label="Switch list">
+        <h1 id="list-title">Shopping list</h1><span class="caret" aria-hidden="true">▾</span>
+      </button>
       <span id="status" class="status" title="Connection status"></span>
       <button id="menu-btn" class="icon-btn" aria-label="Menu">⋯</button>
     </header>
@@ -71,10 +73,23 @@
     </div>
   </dialog>
 
-  <!-- Edit item -->
+  <!-- Lists -->
+  <dialog id="lists">
+    <h2>Lists</h2>
+    <ul id="lists-items" class="list-picker"></ul>
+    <form id="new-list-form" class="new-list" autocomplete="off">
+      <input id="new-list-name" type="text" placeholder="New list, e.g. IKEA" aria-label="New list name" enterkeyhint="done">
+      <button type="submit" class="primary" aria-label="Create list">＋</button>
+    </form>
+    <div class="row">
+      <button id="lists-close" class="primary">Done</button>
+    </div>
+  </dialog>
+
+  <!-- Edit item or list -->
   <dialog id="edit">
     <form id="edit-form" method="dialog">
-      <h2>Edit item</h2>
+      <h2 id="edit-title">Edit item</h2>
       <input id="edit-name" type="text" required>
       <div class="row">
         <button type="button" id="edit-delete" class="danger">Delete</button>

@@ -1,5 +1,58 @@
 [
   {
+    "id": "pbc_shopping_lists",
+    "name": "shopping_lists",
+    "type": "base",
+    "listRule": "@request.auth.id != \"\"",
+    "viewRule": "@request.auth.id != \"\"",
+    "createRule": "@request.auth.id != \"\"",
+    "updateRule": "@request.auth.id != \"\"",
+    "deleteRule": "@request.auth.id != \"\"",
+    "fields": [
+      {
+        "id": "text_list_name",
+        "name": "name",
+        "type": "text",
+        "required": true,
+        "max": 200,
+        "hidden": false,
+        "presentable": true,
+        "system": false
+      },
+      {
+        "id": "number_list_sort",
+        "name": "sort",
+        "type": "number",
+        "required": false,
+        "hidden": false,
+        "presentable": false,
+        "system": false
+      },
+      {
+        "id": "autodate_list_created",
+        "name": "created",
+        "type": "autodate",
+        "onCreate": true,
+        "onUpdate": false,
+        "hidden": false,
+        "presentable": false,
+        "system": false
+      },
+      {
+        "id": "autodate_list_updated",
+        "name": "updated",
+        "type": "autodate",
+        "onCreate": true,
+        "onUpdate": true,
+        "hidden": false,
+        "presentable": false,
+        "system": false
+      }
+    ],
+    "indexes": [],
+    "system": false
+  },
+  {
     "id": "pbc_shopping_items",
     "name": "shopping_items",
     "type": "base",
@@ -32,6 +85,19 @@
         "id": "number_shop_sort",
         "name": "sort",
         "type": "number",
+        "required": false,
+        "hidden": false,
+        "presentable": false,
+        "system": false
+      },
+      {
+        "id": "relation_shop_list",
+        "name": "list",
+        "type": "relation",
+        "collectionId": "pbc_shopping_lists",
+        "cascadeDelete": true,
+        "minSelect": 0,
+        "maxSelect": 1,
         "required": false,
         "hidden": false,
         "presentable": false,

@@ -17,6 +17,7 @@ const LS = {
   llt: "sl.llt",             // { hassUrl, token } when using a long-lived token
   hassUrl: "sl.hassUrl",
   history: "sl.history",     // previously added item names, for suggestions
+  list: "sl.list",           // id of the list shown on this device ("" = the main list)
 };
 const store = {
   get(k) { try { return JSON.parse(localStorage.getItem(k)); } catch { return null; } },
@@ -38,15 +39,24 @@ const el = {
   edit: $("edit"), editForm: $("edit-form"), editName: $("edit-name"),
   editDelete: $("edit-delete"), editCancel: $("edit-cancel"),
   toast: $("toast"),
+  listSwitch: $("list-switch"), lists: $("lists"), listsItems: $("lists-items"),
+  newListForm: $("new-list-form"), newListName: $("new-list-name"), listsClose: $("lists-close"),
+  editTitle: $("edit-title"),
   version: $("app-version"),
 };
 
 // ---------- state ----------
 let conn = null;
 let auth = null;
-let items = [];          // [{ uid, summary, status }]
+let items = [];          // every item on every list: [{ uid, summary, status, sort, list }]
+let lists = [];          // the extra lists: [{ id, name, sort }]; "" is the main list
+let currentList = store.get(LS.list) || "";
 let unsubscribe = null;
-let editingUid = null;
+let editing = null;      // { kind: "item" | "list", id, name } while the edit dialog is open
+
+const MAIN_LIST_NAME = "Shopping list";
+const inCur = (i) => (i.list || "") === currentList;
+const listName = (id) => (id ? lists.find((l) => l.id === id)?.name : null) || MAIN_LIST_NAME;
 
 // ---------- auth & connection ----------
 const normalizeUrl = (u) => u.trim().replace(/\/+$/, "");
@@ -142,8 +152,12 @@ el.tokenLogin.addEventListener("click", async () => {
 // The items live in PocketBase on the home server (collection shopping_items).
 // The app never talks to PocketBase itself: it calls two Home Assistant scripts,
 // so everyone keeps their normal Home Assistant login.
-//   script.indkob_hent  -> returns { items: [{ id, summary, done, sort }] }
-//   script.indkob_gem   -> ops: [{ op: "add"|"update"|"delete", id, data }]
+//   script.indkob_hent  -> returns { items: [{ id, summary, done, sort, list }],
+//                                    lists: [{ id, name, sort }] }
+//   script.indkob_gem   -> ops: [{ op: "add"|"update"|"delete", id, data,
+//                                  collection: "shopping_items"|"shopping_lists" }]
+// Items with an empty `list` belong to the main list; the others point at a
+// record in shopping_lists (IKEA, Black Friday ...).
 // After every change the script bumps counter.indkobsliste_version; every open
 // app watches that counter and fetches the list again, so changes show up live.
 const VERSION_ENTITY = "counter.indkobsliste_version";
@@ -155,6 +169,7 @@ const fromRecord = (r) => ({
   summary: r.summary,
   status: r.done ? "completed" : "needs_action",
   sort: r.sort ?? 0,
+  list: r.list || "",
 });
 
 async function fetchItems() {
@@ -165,6 +180,9 @@ async function fetchItems() {
   });
   if (pending) { refetchWanted = true; return; }
   items = (res?.response?.items || []).map(fromRecord);
+  lists = (res?.response?.lists || []).map((l) => ({ id: l.id, name: l.name, sort: l.sort ?? 0 }));
+  // The list this phone was showing may have been deleted on another phone.
+  if (currentList && !lists.some((l) => l.id === currentList)) setCurrentList("");
   render();
 }
 
@@ -193,17 +211,17 @@ async function save(ops) {
 
 // ---------- actions ----------
 const same = (a, b) => a.trim().toLowerCase() === b.trim().toLowerCase();
-const maxSort = () => items.reduce((m, i) => Math.max(m, i.sort || 0), 0);
+const maxSort = () => items.filter(inCur).reduce((m, i) => Math.max(m, i.sort || 0), 0);
 
 async function addItem(name) {
   name = name.trim();
   if (!name) return;
   rememberName(name);
-  if (items.some((i) => i.status === "needs_action" && same(i.summary, name))) {
+  if (items.some((i) => inCur(i) && i.status === "needs_action" && same(i.summary, name))) {
     return toast(`"${name}" is already on the list`);
   }
   // Re-use a ticked-off item with the same name instead of adding a duplicate.
-  const old = items.find((i) => i.status === "completed" && same(i.summary, name));
+  const old = items.find((i) => inCur(i) && i.status === "completed" && same(i.summary, name));
   try {
     // Newest on top: the open list is shown by sort, highest first.
     const sort = maxSort() + 10;
@@ -211,9 +229,10 @@ async function addItem(name) {
       setLocal(old.uid, { status: "needs_action", sort });
       await save([{ op: "update", id: old.uid, data: { done: false, sort } }]);
     } else {
-      items = [...items, { uid: `tmp-${Date.now()}`, summary: name, status: "needs_action", sort }];
+      const list = currentList;
+      items = [...items, { uid: `tmp-${Date.now()}`, summary: name, status: "needs_action", sort, list }];
       render();
-      await save([{ op: "add", data: { summary: name, done: false, sort } }]);
+      await save([{ op: "add", data: { summary: name, done: false, sort, ...(list ? { list } : {}) } }]);
     }
   } catch (err) { fail(err); }
 }
@@ -237,17 +256,17 @@ async function remove(uid) {
 }
 
 async function clearDone() {
-  const done = items.filter((i) => i.status === "completed");
+  const done = items.filter((i) => inCur(i) && i.status === "completed");
   const n = done.length;
   if (!n || !confirm(`Remove ${n} item${n > 1 ? "s" : ""} from the basket?`)) return;
-  items = items.filter((i) => i.status !== "completed"); render();
+  items = items.filter((i) => !done.includes(i)); render();
   try { await save(done.map((i) => ({ op: "delete", id: i.uid }))); } catch (err) { fail(err); }
 }
 
 // Put uid right after previousUid (null = first) and renumber the open items
 // (top of the list gets the highest sort, as new items do).
 async function move(uid, previousUid) {
-  const open = items.filter((i) => i.status === "needs_action" && i.uid !== uid).sort(bySort);
+  const open = items.filter((i) => inCur(i) && i.status === "needs_action" && i.uid !== uid).sort(bySort);
   const moved = items.find((i) => i.uid === uid);
   if (!moved) return;
   const at = previousUid ? open.findIndex((i) => i.uid === previousUid) + 1 : 0;
@@ -258,7 +277,7 @@ async function move(uid, previousUid) {
     if (i.sort !== sort && !i.uid.startsWith("tmp-")) ops.push({ op: "update", id: i.uid, data: { sort } });
     i.sort = sort;
   });
-  items = [...open, ...items.filter((i) => i.status === "completed")];
+  items = [...open, ...items.filter((i) => !open.includes(i))];
   render();
   try { await save(ops); } catch (err) { fail(err); }
 }
@@ -276,6 +295,89 @@ function fail(err) {
   if (!pending) fetchItems().catch(() => {});
 }
 
+// ---------- lists ----------
+// A PocketBase-style id made here, so a new list can be used before the server answers.
+const newId = () => Array.from(crypto.getRandomValues(new Uint8Array(15)), (b) => "abcdefghijklmnopqrstuvwxyz0123456789"[b % 36]).join("");
+
+function setCurrentList(id) {
+  currentList = id;
+  store.set(LS.list, id || null);
+}
+
+function switchList(id) {
+  setCurrentList(id);
+  el.lists.close();
+  render();
+  window.scrollTo(0, 0);
+}
+
+async function addList(name) {
+  name = name.trim();
+  if (!name) return;
+  if (same(name, MAIN_LIST_NAME)) return switchList("");
+  const existing = lists.find((l) => same(l.name, name));
+  if (existing) return switchList(existing.id);
+  const list = { id: newId(), name, sort: lists.reduce((m, l) => Math.max(m, l.sort || 0), 0) + 10 };
+  lists = [...lists, list];
+  switchList(list.id);
+  try {
+    await save([{ op: "add", collection: "shopping_lists", data: { id: list.id, name, sort: list.sort } }]);
+  } catch (err) { fail(err); }
+}
+
+async function renameList(id, name) {
+  lists = lists.map((l) => (l.id === id ? { ...l, name } : l));
+  render();
+  try { await save([{ op: "update", collection: "shopping_lists", id, data: { name } }]); } catch (err) { fail(err); }
+}
+
+async function removeList(id) {
+  const its = items.filter((i) => i.list === id);
+  const n = its.length;
+  if (!confirm(`Delete the list "${listName(id)}"${n ? ` and its ${n} item${n > 1 ? "s" : ""}` : ""}?`)) return;
+  items = items.filter((i) => i.list !== id);
+  lists = lists.filter((l) => l.id !== id);
+  if (currentList === id) setCurrentList("");
+  render();
+  try {
+    await save([
+      ...its.filter((i) => !i.uid.startsWith("tmp-")).map((i) => ({ op: "delete", id: i.uid })),
+      { op: "delete", collection: "shopping_lists", id },
+    ]);
+  } catch (err) { fail(err); }
+}
+
+function renderLists() {
+  const all = [{ id: "", name: MAIN_LIST_NAME }, ...[...lists].sort((a, b) => (a.sort || 0) - (b.sort || 0))];
+  el.listsItems.replaceChildren(...all.map((l) => {
+    const li = document.createElement("li");
+    li.className = "list-row" + (l.id === currentList ? " current" : "");
+
+    const pick = document.createElement("button");
+    pick.className = "list-pick";
+    const name = document.createElement("span");
+    name.className = "list-name";
+    name.textContent = l.name;
+    const count = document.createElement("span");
+    count.className = "list-count";
+    const n = items.filter((i) => (i.list || "") === l.id && i.status === "needs_action").length;
+    count.textContent = n ? String(n) : "";
+    pick.append(name, count);
+    pick.addEventListener("click", () => switchList(l.id));
+    li.append(pick);
+
+    if (l.id) {
+      const editBtn = document.createElement("button");
+      editBtn.className = "icon-btn edit";
+      editBtn.setAttribute("aria-label", `Edit ${l.name}`);
+      editBtn.textContent = "✎";
+      editBtn.addEventListener("click", () => openEdit({ kind: "list", id: l.id, name: l.name }));
+      li.append(editBtn);
+    }
+    return li;
+  }));
+}
+
 // ---------- suggestions ----------
 function rememberName(name) {
   const h = (store.get(LS.history) || []).filter((n) => !same(n, name));
@@ -283,7 +385,7 @@ function rememberName(name) {
   store.set(LS.history, h.slice(0, 150));
 }
 function renderSuggestions() {
-  const open = new Set(items.filter((i) => i.status === "needs_action").map((i) => i.summary.toLowerCase()));
+  const open = new Set(items.filter((i) => inCur(i) && i.status === "needs_action").map((i) => i.summary.toLowerCase()));
   const names = [...items.filter((i) => i.status === "completed").map((i) => i.summary), ...(store.get(LS.history) || [])];
   const seen = new Set();
   el.suggestions.innerHTML = "";
@@ -320,7 +422,7 @@ function itemRow(item) {
   editBtn.className = "icon-btn edit";
   editBtn.setAttribute("aria-label", `Edit ${item.summary}`);
   editBtn.textContent = "✎";
-  editBtn.addEventListener("click", () => openEdit(item));
+  editBtn.addEventListener("click", () => openEdit({ kind: "item", id: item.uid, name: item.summary }));
 
   li.append(check, label, editBtn);
 
@@ -339,8 +441,11 @@ function render() {
   // Don't rebuild the list under a finger that is dragging; catch up afterwards.
   if (dragActive) { renderWanted = true; return; }
   renderWanted = false;
-  const open = items.filter((i) => i.status === "needs_action").sort(bySort);
-  const done = items.filter((i) => i.status === "completed");
+  const open = items.filter((i) => inCur(i) && i.status === "needs_action").sort(bySort);
+  const done = items.filter((i) => inCur(i) && i.status === "completed");
+  el.title.textContent = listName(currentList);
+  document.title = listName(currentList);
+  if (el.lists.open) renderLists();
   el.open.replaceChildren(...open.map(itemRow));
   el.done.replaceChildren(...done.map(itemRow));
   el.empty.hidden = open.length > 0;
@@ -465,19 +570,36 @@ el.logout.addEventListener("click", async () => {
   showSetup();
 });
 
-function openEdit(item) {
-  editingUid = item.uid;
-  el.editName.value = item.summary;
+function openEdit(what) {
+  editing = what;
+  el.editTitle.textContent = what.kind === "list" ? "Edit list" : "Edit item";
+  el.editName.value = what.name;
   el.edit.showModal();
   el.editName.focus();
 }
 el.editForm.addEventListener("submit", () => {
   const name = el.editName.value.trim();
-  const item = items.find((i) => i.uid === editingUid);
-  if (item && name && name !== item.summary) rename(editingUid, name);
+  if (!editing || !name || name === editing.name) return;
+  if (editing.kind === "list") renameList(editing.id, name);
+  else rename(editing.id, name);
 });
 el.editCancel.addEventListener("click", () => el.edit.close());
-el.editDelete.addEventListener("click", () => { el.edit.close(); remove(editingUid); });
+el.editDelete.addEventListener("click", () => {
+  el.edit.close();
+  if (editing?.kind === "list") removeList(editing.id);
+  else if (editing) remove(editing.id);
+});
+
+el.listSwitch.addEventListener("click", () => {
+  renderLists();
+  el.newListName.value = "";
+  el.lists.showModal();
+});
+el.listsClose.addEventListener("click", () => el.lists.close());
+el.newListForm.addEventListener("submit", (e) => {
+  e.preventDefault();
+  addList(el.newListName.value);
+});
 
 function setStatus(s) {
   el.status.className = `status ${s}`;
