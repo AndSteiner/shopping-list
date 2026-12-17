@@ -1,7 +1,7 @@
 // Caches the app shell so it opens instantly (and installs as an app).
 // The list itself always comes live (PocketBase, via Home Assistant).
 importScripts("version.js"); // sets self.APP_VERSION
-const CACHE = `shopping-list-v${self.APP_VERSION}`;
+const CACHE = `shopping-list-${self.APP_VERSION}`;
 const SHELL = ["./", "index.html", "version.js", "style.css", "app.js", "manifest.webmanifest", "icon.svg", "icon-192.png"];
 
 self.addEventListener("install", (e) => {

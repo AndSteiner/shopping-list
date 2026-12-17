@@ -47,4 +47,4 @@ Login tokens are stored only in the browser on each device.
 
 ## Version
 
-The version number is in `version.js` and shows in the app's menu (⋯). Bump it with every change — it also renames the offline cache, so phones pick up the new files.
+The version number (MAJOR.MINOR.PATCH, e.g. `1.2.0`) is in `version.js` and shows in the app's menu (⋯). Bump PATCH for a bug fix, MINOR for a new or changed feature, MAJOR for a big breaking change. Bump it with every change — it also renames the offline cache, so phones pick up the new files.
