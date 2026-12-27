@@ -467,8 +467,11 @@ let acDismissed = false;  // backspace pressed: no suggestion until you type aga
 
 function acCandidates() {
   // Every name the app knows: what this phone added most recently first, then
-  // everything on any list (also what the others in the household added).
-  return [...(store.get(LS.history) || []), ...items.map((i) => i.summary)];
+  // everything on any list (also what the others in the household added) —
+  // except what is already open on this list, so it can't be added twice.
+  const open = new Set(items.filter((i) => inCur(i) && i.status === "needs_action").map((i) => i.summary.toLowerCase()));
+  return [...(store.get(LS.history) || []), ...items.map((i) => i.summary)]
+    .filter((n) => !open.has(n.toLowerCase()));
 }
 
 function renderSuggestions() {
