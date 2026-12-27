@@ -23,7 +23,9 @@ self.addEventListener("fetch", (e) => {
     (url.origin === self.location.origin || url.hostname === "cdn.jsdelivr.net");
   if (!cacheable) return;
   e.respondWith(
-    fetch(e.request)
+    // no-cache: always ask the server whether a file changed, so the page and its
+    // script never come from two different versions.
+    fetch(e.request, url.origin === self.location.origin ? { cache: "no-cache" } : undefined)
       .then((res) => {
         if (res.ok) { const copy = res.clone(); caches.open(CACHE).then((c) => c.put(e.request, copy)); }
         return res;

@@ -209,7 +209,9 @@ async function call(msg, attempts = 3) {
   for (let i = 1; ; i++) {
     try {
       await whenConnected();
-      return await withTimeout(conn.sendMessagePromise(msg), 8000);
+      const res = await withTimeout(conn.sendMessagePromise(msg), 8000);
+      setStatus("online");   // an answer means the connection works
+      return res;
     } catch (err) {
       if (err === ERR_INVALID_AUTH || i >= attempts) throw err;
       if (err?.message === "timeout" || err === ERR_CONNECTION_LOST) {
@@ -221,13 +223,22 @@ async function call(msg, attempts = 3) {
   }
 }
 
+// Only connection problems turn the dot red; anything else is a bug, so log it.
+const isConnectionError = (err) =>
+  err === ERR_CONNECTION_LOST || err === ERR_CANNOT_CONNECT ||
+  err?.message === "timeout" || err?.message === "offline";
+function fetchFailed(err) {
+  if (isConnectionError(err)) setStatus("offline");
+  else console.error(err);
+}
+
 // Check that a connection that looks alive really is (after sleep, network change).
 async function checkConnection() {
   if (!conn) return;
   try {
     await withTimeout(conn.ping(), 4000);
     setStatus("online");
-    fetchItems().catch(() => {});
+    fetchItems().catch(fetchFailed);
   } catch {
     setStatus("offline");
     try { conn.reconnect(true); } catch {}   // "ready" + the renewed subscription refetch
@@ -252,7 +263,7 @@ async function subscribe() {
   if (unsubscribe) { try { await unsubscribe(); } catch {} unsubscribe = null; }
   // Every change of the counter (and the first message) means: fetch again.
   unsubscribe = await conn.subscribeMessage(
-    () => fetchItems().catch(() => setStatus("offline")),
+    () => fetchItems().catch(fetchFailed),
     { type: "subscribe_entities", entity_ids: [VERSION_ENTITY] },
   );
 }
@@ -462,6 +473,7 @@ function acCandidates() {
 }
 
 function renderSuggestions() {
+  if (!el.acTyped || !el.acRest) return;   // page from an older version still loaded
   const typed = el.addInput.value;
   const t = typed.trimStart().toLowerCase();
   acMatch = null;
@@ -476,7 +488,10 @@ el.addInput.addEventListener("input", (e) => {
   acDismissed = typeof e.inputType === "string" && e.inputType.startsWith("delete");
   renderSuggestions();
 });
-el.addInput.addEventListener("blur", () => { el.acTyped.textContent = ""; el.acRest.textContent = ""; });
+el.addInput.addEventListener("blur", () => {
+  if (el.acTyped) el.acTyped.textContent = "";
+  if (el.acRest) el.acRest.textContent = "";
+});
 el.addInput.addEventListener("focus", renderSuggestions);
 // Arrow right / Tab at the end takes the suggestion into the field.
 el.addInput.addEventListener("keydown", (e) => {
