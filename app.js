@@ -466,10 +466,9 @@ let acMatch = null;       // the full suggested name, or null
 let acDismissed = false;  // backspace pressed: no suggestion until you type again
 
 function acCandidates() {
-  const open = new Set(items.filter((i) => inCur(i) && i.status === "needs_action").map((i) => i.summary.toLowerCase()));
-  // Most recently added first, then things in the basket.
-  const names = [...(store.get(LS.history) || []), ...items.filter((i) => i.status === "completed").map((i) => i.summary)];
-  return names.filter((n) => !open.has(n.toLowerCase()));
+  // Every name the app knows: what this phone added most recently first, then
+  // everything on any list (also what the others in the household added).
+  return [...(store.get(LS.history) || []), ...items.map((i) => i.summary)];
 }
 
 function renderSuggestions() {

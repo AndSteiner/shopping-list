@@ -8,7 +8,7 @@ needs a PocketBase login, and changes appear live on every phone.
 ## Features
 
 - Several lists: tap the list name at the top to switch, or to make a new one (IKEA, Black Friday …); ✎ renames or deletes a list
-- Add items with inline autocomplete from things you've bought before (Enter takes the suggestion, backspace drops it)
+- Add items with inline autocomplete from things you've bought before — also names already on a list or added on another phone (Enter takes the suggestion, backspace drops it)
 - Tap an item to put it in the basket, tap again to put it back
 - Re-adding something already in the basket moves it back instead of duplicating it
 - Drag ⋮⋮ to reorder, ✎ to rename or delete
