@@ -75,6 +75,13 @@ label { display: block; margin: 14px 0 6px; font-weight: 600; font-size: .9rem; 
 
 .add-form { display: flex; gap: 8px; position: sticky; top: 0; background: var(--bg); padding: 4px 0 12px; z-index: 2; }
 .add-form button { flex: none; width: 52px; font-size: 1.4rem; padding: 0; }
+/* inline autocomplete: the rest of the suggestion shows in grey after what you typed */
+.ac-wrap { position: relative; flex: 1; min-width: 0; }
+.ac-ghost {
+  position: absolute; inset: 0; padding: 12px 14px; border: 1px solid transparent;
+  pointer-events: none; white-space: pre; overflow: hidden; color: var(--muted);
+}
+.ac-typed { visibility: hidden; }
 
 .items { list-style: none; margin: 0; padding: 0; background: var(--surface); border-radius: var(--radius); border: 1px solid var(--line); overflow: hidden; }
 .items:empty { display: none; }

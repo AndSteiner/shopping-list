@@ -45,8 +45,10 @@
     </header>
 
     <form id="add-form" class="add-form" autocomplete="off">
-      <input id="add-input" type="text" placeholder="Add an item…" enterkeyhint="done" list="suggestions" aria-label="New item">
-      <datalist id="suggestions"></datalist>
+      <div class="ac-wrap">
+        <input id="add-input" type="text" placeholder="Add an item…" enterkeyhint="done" aria-label="New item" autocomplete="off" spellcheck="false">
+        <div id="ac-ghost" class="ac-ghost" aria-hidden="true"><span class="ac-typed"></span><span class="ac-rest"></span></div>
+      </div>
       <button type="submit" class="primary" aria-label="Add">＋</button>
     </form>
 

@@ -32,7 +32,8 @@ const el = {
   setupForm: $("setup-form"), hassUrl: $("hass-url"), hassToken: $("hass-token"),
   tokenLogin: $("token-login"), setupError: $("setup-error"),
   title: $("list-title"), status: $("status"),
-  addForm: $("add-form"), addInput: $("add-input"), suggestions: $("suggestions"),
+  addForm: $("add-form"), addInput: $("add-input"),
+  acTyped: document.querySelector("#ac-ghost .ac-typed"), acRest: document.querySelector("#ac-ghost .ac-rest"),
   open: $("open-items"), done: $("done-items"), empty: $("empty"),
   doneSection: $("done-section"), doneCount: $("done-count"), clearDone: $("clear-done"),
   menuBtn: $("menu-btn"), menu: $("menu"),
@@ -447,20 +448,46 @@ function rememberName(name) {
   h.unshift(name);
   store.set(LS.history, h.slice(0, 150));
 }
-function renderSuggestions() {
+// Inline autocomplete: while you type, the rest of the best earlier name shows in
+// grey after the cursor. Enter (or ＋) adds the whole name; backspace drops the
+// suggestion so you can add exactly what you typed.
+let acMatch = null;       // the full suggested name, or null
+let acDismissed = false;  // backspace pressed: no suggestion until you type again
+
+function acCandidates() {
   const open = new Set(items.filter((i) => inCur(i) && i.status === "needs_action").map((i) => i.summary.toLowerCase()));
-  const names = [...items.filter((i) => i.status === "completed").map((i) => i.summary), ...(store.get(LS.history) || [])];
-  const seen = new Set();
-  el.suggestions.innerHTML = "";
-  for (const n of names) {
-    const k = n.toLowerCase();
-    if (seen.has(k) || open.has(k)) continue;
-    seen.add(k);
-    const o = document.createElement("option");
-    o.value = n;
-    el.suggestions.append(o);
-  }
+  // Most recently added first, then things in the basket.
+  const names = [...(store.get(LS.history) || []), ...items.filter((i) => i.status === "completed").map((i) => i.summary)];
+  return names.filter((n) => !open.has(n.toLowerCase()));
 }
+
+function renderSuggestions() {
+  const typed = el.addInput.value;
+  const t = typed.trimStart().toLowerCase();
+  acMatch = null;
+  if (t && !acDismissed) {
+    acMatch = acCandidates().find((n) => n.toLowerCase().startsWith(t) && n.length > t.length) || null;
+  }
+  el.acTyped.textContent = acMatch ? typed : "";
+  el.acRest.textContent = acMatch ? acMatch.slice(typed.trimStart().length) : "";
+}
+
+el.addInput.addEventListener("input", (e) => {
+  acDismissed = typeof e.inputType === "string" && e.inputType.startsWith("delete");
+  renderSuggestions();
+});
+el.addInput.addEventListener("blur", () => { el.acTyped.textContent = ""; el.acRest.textContent = ""; });
+el.addInput.addEventListener("focus", renderSuggestions);
+// Arrow right / Tab at the end takes the suggestion into the field.
+el.addInput.addEventListener("keydown", (e) => {
+  if (!acMatch) return;
+  const atEnd = el.addInput.selectionStart === el.addInput.value.length;
+  if ((e.key === "ArrowRight" && atEnd) || e.key === "Tab") {
+    e.preventDefault();
+    el.addInput.value = acMatch;
+    renderSuggestions();
+  }
+});
 
 // ---------- rendering ----------
 // Open items: highest sort first, so the most recently added is at the top.
@@ -611,8 +638,9 @@ function enableDrag(li, handle) {
 // ---------- UI wiring ----------
 el.addForm.addEventListener("submit", (e) => {
   e.preventDefault();
-  const v = el.addInput.value;
+  const v = acMatch || el.addInput.value;
   el.addInput.value = "";
+  acDismissed = false;
   addItem(v);
   el.addInput.focus();
 });
