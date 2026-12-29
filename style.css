@@ -135,3 +135,13 @@ dialog h2 { font-size: 1.15rem; margin-bottom: 12px; }
 .list-row .edit { opacity: .6; font-size: 1.05rem; }
 .new-list { display: flex; gap: 8px; }
 .new-list button { flex: none; width: 52px; font-size: 1.4rem; padding: 0; }
+
+/* shown inside a Home Assistant dashboard card */
+html.embedded body { background: transparent; padding: 0; font-size: 16px; }
+html.embedded .screen { max-width: none; padding: 2px 2px 6px; }
+html.embedded .topbar { padding: 0 0 8px; }
+html.embedded .list-switch h1 { font-size: 1.15rem; }
+html.embedded .add-form { background: transparent; position: static; padding: 0 0 10px; }
+html.embedded .item { min-height: 46px; }
+html.embedded .label { padding: 10px 0; }
+html.embedded .empty { padding: 14px 0 6px; }

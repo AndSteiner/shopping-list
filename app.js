@@ -78,6 +78,24 @@ const inHADashboard = (() => {
   try { return window.parent !== window && !!window.parent.hassConnection; } catch { return false; }
 })();
 
+// In the dashboard: blend in with the card around it, and grow the card to fit the
+// list instead of scrolling inside it.
+if (inHADashboard) {
+  document.documentElement.classList.add("embedded");
+  const fit = () => {
+    const f = window.frameElement;
+    const screen = el.main.hidden ? el.setup : el.main;
+    if (!f || !screen) return;
+    const h = Math.ceil(screen.getBoundingClientRect().bottom) + 4;
+    f.style.position = "static";
+    f.style.height = h + "px";
+    if (f.parentElement) { f.parentElement.style.paddingTop = "0"; f.parentElement.style.height = "auto"; }
+  };
+  if (window.ResizeObserver) new ResizeObserver(fit).observe(document.body);
+  window.addEventListener("load", fit);
+  setTimeout(fit, 500);
+}
+
 async function start() {
   try {
     if (inHADashboard) {
