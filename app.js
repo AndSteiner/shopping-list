@@ -71,8 +71,20 @@ function authOptions(hassUrl) {
   };
 }
 
+// Running inside a Home Assistant dashboard, from HA's own /local folder (same
+// origin as the dashboard): borrow the dashboard's login, so there is nothing to
+// log in to. HA's own login page can't be shown inside a dashboard card.
+const inHADashboard = (() => {
+  try { return window.parent !== window && !!window.parent.hassConnection; } catch { return false; }
+})();
+
 async function start() {
   try {
+    if (inHADashboard) {
+      auth = (await window.parent.hassConnection).auth;
+      await connect();
+      return;
+    }
     const isCallback = location.search.includes("auth_callback=1");
     const llt = store.get(LS.llt);
 
@@ -91,7 +103,7 @@ async function start() {
   } catch (err) {
     // Logged in before, but the network isn't there right now (phone just woke up,
     // switching between Wi-Fi and mobile data …): show the list screen and keep trying.
-    const loggedIn = store.get(LS.llt) || store.get(LS.tokens);
+    const loggedIn = inHADashboard || store.get(LS.llt) || store.get(LS.tokens);
     if (loggedIn && (err === ERR_CANNOT_CONNECT || err === ERR_CONNECTION_LOST || err instanceof TypeError)) {
       showMain();
       setStatus("offline");
@@ -669,6 +681,7 @@ el.menuBtn.addEventListener("click", () => {
   el.menu.showModal();
 });
 el.menuClose.addEventListener("click", () => el.menu.close());
+el.logout.hidden = inHADashboard;  // the dashboard's login isn't ours to end
 el.logout.addEventListener("click", async () => {
   if (!confirm("Log out on this device?")) return;
   try { if (!store.get(LS.llt)) await auth?.revoke(); } catch {}
@@ -728,7 +741,7 @@ document.addEventListener("visibilitychange", () => {
 });
 window.addEventListener("online", checkConnection);
 
-if ("serviceWorker" in navigator) {
+if ("serviceWorker" in navigator && !inHADashboard) {
   navigator.serviceWorker.register("sw.js").catch(() => {});
 }
 

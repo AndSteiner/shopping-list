@@ -26,6 +26,15 @@ needs a PocketBase login, and changes appear live on every phone.
 3. **Log in** with your own Home Assistant user. Each person logs in once per device.
 4. **Add to the home screen:** in Safari, Share → *Add to Home Screen*. In Chrome, ⋮ → *Install app*.
 
+### In a Home Assistant dashboard
+
+HA's login page can't be shown inside a dashboard card, so for the kitchen iPad a
+copy of the app lives on Home Assistant itself, in `www/shopping-list/` (served at
+`/local/shopping-list/index.html`) and is shown with an iframe card. Opened from
+there inside a dashboard, it uses the dashboard's own login: no login, no Log out.
+Copy the changed files there after every change (index.html, app.js, style.css,
+version.js, icon.svg).
+
 If you'd rather not use the HA login page, expand *Use a long-lived access token*
 on the setup screen and paste a token (HA profile → Security → Long-lived access tokens).
 
